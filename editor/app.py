@@ -16,6 +16,7 @@ from tkinter import filedialog, messagebox, ttk
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from model import Document, Item          # noqa: E402
+from settings_json import export_settings, import_settings  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 APP_TITLE = "CMOS settings editor - AMI Aptio V"
@@ -50,7 +51,9 @@ class SettingsEditor(tk.Tk):
         filemenu.add_separator()
         filemenu.add_command(label="Save", accelerator="Ctrl+S", command=self.cmd_save)
         filemenu.add_command(label="Save as…", accelerator="Ctrl+Shift+S", command=self.cmd_save_as)
-        filemenu.add_command(label="Export settings…", command=self.cmd_export)
+        filemenu.add_command(label="Export CSV…", command=self.cmd_export)
+        filemenu.add_command(label="Export JSON…", command=self.cmd_export_json)
+        filemenu.add_command(label="Import JSON…", command=self.cmd_import_json)
         filemenu.add_separator()
         filemenu.add_command(label="Quit", command=self.cmd_quit)
         bar.add_cascade(label="File", menu=filemenu)
@@ -467,6 +470,60 @@ class SettingsEditor(tk.Tk):
                                  self.doc.default_text(item), item.varstore, f"0x{item.offset:x}", item.size,
                                  item.kind, " ".join(item.help.split())])
         self.status.set(f"exported {path}")
+
+    def cmd_export_json(self) -> None:
+        if not self.doc or not self.doc.items:
+            messagebox.showinfo(APP_TITLE, "no settings map loaded")
+            return
+        path = filedialog.asksaveasfilename(title="Export settings as JSON", defaultextension=".json",
+                                            initialfile="settings.json", filetypes=[("JSON", "*.json")])
+        if not path:
+            return
+        try:
+            export_settings(self.doc, Path(path))
+        except Exception as exc:
+            messagebox.showerror(APP_TITLE, f"cannot export JSON\n{type(exc).__name__}: {exc}")
+            return
+        self.status.set(f"exported {path}")
+
+    def cmd_import_json(self) -> None:
+        if not self.doc or not self.doc.items:
+            messagebox.showinfo(APP_TITLE, "no settings map loaded")
+            return
+        path = filedialog.askopenfilename(title="Import settings from JSON", initialdir=str(ROOT),
+                                         filetypes=[("JSON", "*.json"), ("All files", "*")])
+        if not path:
+            return
+        try:
+            report = import_settings(self.doc, Path(path))
+        except Exception as exc:
+            messagebox.showerror(APP_TITLE, f"cannot import JSON\n{type(exc).__name__}: {exc}")
+            return
+        if report.changed:
+            self.modified.set(True)
+            self._rebuild_tree()
+            self.show_item()
+        self.status.set(f"imported {report.applied} setting(s); {len(report.skipped)} skipped; "
+                        f"{len(report.errors)} error(s)   (not saved yet)")
+        self.show_import_report(report)
+
+    def show_import_report(self, report) -> None:
+        window = tk.Toplevel(self)
+        window.title("JSON import report")
+        window.geometry("850x600")
+        window.transient(self)
+        summary = (f"Applied: {report.applied}    Unchanged: {report.unchanged}    "
+                   f"Skipped: {len(report.skipped)}    Errors: {len(report.errors)}")
+        ttk.Label(window, text=summary, padding=10).pack(anchor="w")
+        text = tk.Text(window, wrap="word", font=("Consolas", 10))
+        scroll = ttk.Scrollbar(window, orient="vertical", command=text.yview)
+        text.configure(yscrollcommand=scroll.set)
+        text.pack(side="left", fill="both", expand=True, padx=(10, 0), pady=(0, 10))
+        scroll.pack(side="right", fill="y", padx=(0, 10), pady=(0, 10))
+        text.insert("1.0", report.text())
+        text.configure(state="disabled")
+        window.protocol("WM_DELETE_WINDOW", window.destroy)
+        window.bind("<Escape>", lambda _event: window.destroy())
 
     def cmd_about(self) -> None:
         messagebox.showinfo(
